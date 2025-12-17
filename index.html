@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Timezone Countdown Timer</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Configure Tailwind for Inter font -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center min-h-screen p-4">
+    <div class="w-full max-w-lg bg-white p-8 rounded-xl shadow-2xl border border-gray-100">
+        <h1 class="text-3xl font-extrabold text-gray-800 mb-6 text-center">
+            Countdown to Target Time
+        </h1>
+
+        <!-- Input and Control Area -->
+        <div class="space-y-4 mb-8">
+            <!-- Time Input -->
+            <div class="flex space-x-2">
+                <input type="number" id="input-hour" placeholder="HH" min="0" max="23" value="12" class="w-1/2 p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 text-lg shadow-sm">
+                <input type="number" id="input-minute" placeholder="MM" min="0" max="59" value="00" class="w-1/2 p-3 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 text-lg shadow-sm">
+            </div>
+            
+            <!-- Timezone Select -->
+            <div>
+                <label for="timezone-select" class="block text-sm font-medium text-gray-700 mb-1">Select Timezone (DST Aware)</label>
+                <select id="timezone-select" class="w-full p-3 border border-gray-300 rounded-lg bg-white focus:ring-blue-500 focus:border-blue-500 text-lg shadow-sm">
+                    <!-- Options populated by JavaScript -->
+                </select>
+            </div>
+
+            <!-- Action Button -->
+            <button id="start-countdown" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-lg transition duration-150 ease-in-out shadow-md hover:shadow-lg">
+                Start Countdown
+            </button>
+        </div>
+
+        <!-- Countdown Display Area -->
+        <div id="countdown-display" class="bg-blue-50 p-6 rounded-xl border border-blue-200 text-center hidden">
+            <p class="text-xl font-semibold text-gray-600 mb-2">Countdown to <span id="target-time-display" class="text-blue-600"></span></p>
+            <div id="countdown-timer" class="flex justify-center space-x-4">
+                <!-- Countdown segments -->
+                <div class="countdown-segment">
+                    <span id="days" class="text-4xl lg:text-5xl font-extrabold text-blue-800">00</span>
+                    <span class="block text-sm font-medium text-blue-600">Days</span>
+                </div>
+                <div class="countdown-segment">
+                    <span id="hours" class="text-4xl lg:text-5xl font-extrabold text-blue-800">00</span>
+                    <span class="block text-sm font-medium text-blue-600">Hours</span>
+                </div>
+                <div class="countdown-segment">
+                    <span id="minutes" class="text-4xl lg:text-5xl font-extrabold text-blue-800">00</span>
+                    <span class="block text-sm font-medium text-blue-600">Minutes</span>
+                </div>
+                <div class="countdown-segment">
+                    <span id="seconds" class="text-4xl lg:text-5xl font-extrabold text-blue-800">00</span>
+                    <span class="block text-sm font-medium text-blue-600">Seconds</span>
+                </div>
+            </div>
+            <p id="message-box" class="mt-4 text-red-600 font-medium hidden"></p>
+        </div>
+        
+    </div>
+
+    <script>
+        // --- Configuration and Utilities ---
+        
+        // Curated list of major IANA time zones
+        const IANA_TIMEZONES = [
+            'UTC',
+            'America/Los_Angeles', // PST/PDT
+            'America/Denver',      // MST/MDT
+            'America/Chicago',     // CST/CDT
+            'America/New_York',    // EST/EDT
+            'America/Halifax',     // AST/ADT
+            'America/St_Johns',    // NST/NDT
+            'Europe/London',       // GMT/BST
+            'Europe/Paris',        // CET/CEST
+            'Europe/Berlin',
+            'Europe/Moscow',       // MSK
+            'Asia/Dubai',          // GST
+            'Asia/Kolkata',        // IST
+            'Asia/Shanghai',       // CST (China)
+            'Asia/Tokyo',          // JST
+            'Australia/Sydney',    // AEST/AEDT
+            'Pacific/Auckland'     // NZST/NZDT
+        ];
+
+        let countdownInterval = null;
+        let targetDate = null;
+        let targetTimezoneIana = 'UTC'; // Stores the IANA string
+        let targetHours = 0;
+        let targetMinutes = 0;
+
+        // Element references
+        const hourInput = document.getElementById('input-hour');
+        const minuteInput = document.getElementById('input-minute');
+        const timezoneSelect = document.getElementById('timezone-select');
+        const startButton = document.getElementById('start-countdown');
+        const countdownDisplay = document.getElementById('countdown-display');
+        const targetTimeDisplay = document.getElementById('target-time-display');
+        const messageBox = document.getElementById('message-box');
+        
+        const dayEl = document.getElementById('days');
+        const hourEl = document.getElementById('hours');
+        const minuteEl = document.getElementById('minutes');
+        const secondEl = document.getElementById('seconds');
+
+        /**
+         * Pads a number with a leading zero if it's less than 10.
+         * @param {number} num
+         * @returns {string}
+         */
+        const pad = (num) => String(num).padStart(2, '0');
+        
+        /**
+         * Helper to get date components (Y, M, D) from a Date object formatted 
+         * according to a specific IANA timezone.
+         * @param {Date} date The base moment.
+         * @param {string} zone The IANA timezone identifier.
+         * @returns {{year: number, month: number, day: number}} Date components in target zone time.
+         */
+        function getZoneDateComponents(date, zone) {
+            const parts = new Intl.DateTimeFormat('en-US', {
+                timeZone: zone, year: 'numeric', month: 'numeric', day: 'numeric', hourCycle: 'h23'
+            }).formatToParts(date);
+
+            const comp = {};
+            parts.forEach(p => {
+                if (p.type === 'year') comp.year = parseInt(p.value);
+                else if (p.type === 'month') comp.month = parseInt(p.value) - 1; // JS months are 0-indexed
+                else if (p.type === 'day') comp.day = parseInt(p.value);
+            });
+            return comp;
+        };
+
+        /**
+         * Generates the descriptive label for the timezone, including the DST-aware UTC offset.
+         * Format: Location (Abbreviation) - UTC Offset
+         * @param {string} ianaZone The IANA timezone identifier.
+         * @returns {string} The formatted label.
+         */
+        function formatZoneLabel(ianaZone) {
+            const now = new Date();
+            const nowUtc = now.getTime(); // Current moment in UTC milliseconds
+
+            // 1. Get the current abbreviation (e.g., EDT, PST)
+            const shortFormatter = new Intl.DateTimeFormat('en-US', {
+                timeZone: ianaZone,
+                timeZoneName: 'short'
+            });
+            const abbreviation = shortFormatter.format(now).split(' ').pop();
+            
+            // 2. Get the zoned time components (Y, M, D, H, M, S)
+            // Use a format that is reliably parsed back by new Date() when ' UTC' is appended.
+            const zonedDateString = now.toLocaleString('en-US', {
+                timeZone: ianaZone,
+                year: 'numeric', month: '2-digit', day: '2-digit',
+                hour: '2-digit', minute: '2-digit', second: '2-digit',
+                hour12: false // Crucial for reliable parsing
+            });
+
+            // 3. Create a Date object from the *zoned* components, treating them as if they are UTC.
+            // This is a reliable way to determine the offset.
+            const targetMomentAsUtc = new Date(zonedDateString + ' UTC'); 
+            
+            // Calculate the difference between the target time (treated as UTC) and the actual UTC time.
+            // If Target is 10:00 (treated as UTC 10:00) and actual UTC is 14:00, the difference is -4 hours.
+            const offsetMs = targetMomentAsUtc.getTime() - nowUtc;
+            const offsetMins = Math.round(offsetMs / (60 * 1000));
+            
+            // 4. Format the offset string (e.g., UTC+05:30)
+            const sign = offsetMins >= 0 ? '+' : '-';
+            const absMins = Math.abs(offsetMins);
+            const offsetHours = Math.floor(absMins / 60);
+            const offsetMinutes = absMins % 60;
+            const offsetStr = `UTC${sign}${pad(offsetHours)}:${pad(offsetMinutes)}`;
+
+            // 5. Get the user-friendly location name
+            const locationName = ianaZone === 'UTC' ? 'UTC' : ianaZone.split('/').pop().replace(/_/g, ' ');
+
+            // Final label format: Location (Abbreviation) - UTC Offset
+            return `${locationName} (${abbreviation}) - ${offsetStr}`;
+        }
+        
+        /**
+         * Populates the timezone select dropdown with IANA time zones, including 
+         * current abbreviation and location for context.
+         */
+        function populateTimezones() {
+            IANA_TIMEZONES.forEach(ianaZone => {
+                const label = formatZoneLabel(ianaZone);
+
+                const option = document.createElement('option');
+                option.value = ianaZone; // Store IANA identifier
+                option.textContent = label;
+                timezoneSelect.appendChild(option);
+            });
+            // Set default to UTC
+            timezoneSelect.value = 'UTC';
+        }
+
+        /**
+         * Calculates the next date/time (as a UTC timestamp) that corresponds to the user's input
+         * (HH:MM) in the selected target IANA timezone. This is DST aware.
+         * * @param {number} hours Target hour (0-23).
+         * @param {number} minutes Target minute (0-59).
+         * @param {string} ianaZone Target IANA timezone identifier (e.g., 'America/New_York').
+         * @returns {Date | null} The next target Date object (whose getTime() is the UTC timestamp).
+         */
+        function calculateTargetDate(hours, minutes, ianaZone) {
+            const now = new Date();
+
+            // Helper to get the UTC timestamp for a specific time/date in the IANA zone.
+            const getUtcMoment = (date, zone, h, m) => {
+                // Get Y, M, D in the target zone
+                const { year, month, day } = getZoneDateComponents(date, zone);
+                
+                // Create a string that includes the IANA zone. When parsed, 
+                // the Date object's internal UTC timestamp will be correct for that zone/time.
+                const dateString = `${year}/${pad(month + 1)}/${pad(day)} ${pad(h)}:${pad(m)}:00 ${zone}`;
+                return new Date(dateString);
+            };
+
+            // 1. Calculate the target moment today in the selected timezone
+            let targetMomentToday = getUtcMoment(now, ianaZone, hours, minutes);
+
+            // 2. Check if the target time has passed (Compare UTC timestamps)
+            if (targetMomentToday.getTime() < now.getTime()) {
+                // The target time already passed today. Advance the base date by one day.
+                
+                // Create a Date object for tomorrow's moment (used to check for DST changes)
+                const tomorrow = new Date(now.getTime() + (24 * 60 * 60 * 1000));
+                
+                // Recalculate the target moment using tomorrow's date components in the IANA zone.
+                // This automatically handles if a DST change occurs overnight.
+                return getUtcMoment(tomorrow, ianaZone, hours, minutes);
+            }
+            
+            return targetMomentToday;
+        }
+
+        /**
+         * Updates the countdown timer display every second.
+         */
+        function updateCountdown() {
+            const now = new Date().getTime();
+            const distance = targetDate.getTime() - now;
+
+            if (distance < 0) {
+                // Countdown reached. Calculate the NEXT target date and restart.
+                targetDate = calculateTargetDate(targetHours, targetMinutes, targetTimezoneIana);
+                if (targetDate && targetDate.getTime() > now) {
+                    // Update display immediately for the new target
+                    updateCountdown();
+                    return;
+                } else {
+                    // Fallback if target calculation fails
+                    clearInterval(countdownInterval);
+                    countdownDisplay.classList.add('hidden');
+                    messageBox.textContent = "Error calculating the next target time, or target is in the near past.";
+                    messageBox.classList.remove('hidden');
+                    return;
+                }
+            }
+
+            // Calculate days, hours, minutes, and seconds
+            const days = Math.floor(distance / (1000 * 60 * 60 * 24));
+            const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+            const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
+            const seconds = Math.floor((distance % (1000 * 60)) / 1000);
+
+            // Update the display elements
+            dayEl.textContent = pad(days);
+            hourEl.textContent = pad(hours);
+            minuteEl.textContent = pad(minutes);
+            secondEl.textContent = pad(seconds);
+        }
+
+        /**
+         * Main function to validate input and start the timer.
+         */
+        function startTimer() {
+            // Clear any previous interval and error messages
+            if (countdownInterval) {
+                clearInterval(countdownInterval);
+            }
+            messageBox.classList.add('hidden');
+            countdownDisplay.classList.add('hidden');
+
+            // 1. Validate and get input values
+            const h = parseInt(hourInput.value);
+            const m = parseInt(minuteInput.value);
+            const ianaZone = timezoneSelect.value;
+            
+            if (isNaN(h) || h < 0 || h > 23 || isNaN(m) || m < 0 || m > 59) {
+                messageBox.textContent = "Please input valid hours (0-23) and minutes (0-59).";
+                messageBox.classList.remove('hidden');
+                return;
+            }
+
+            // Store global variables for persistence/recalculation
+            targetHours = h;
+            targetMinutes = m;
+            targetTimezoneIana = ianaZone;
+
+            // 2. Calculate the initial target date
+            targetDate = calculateTargetDate(targetHours, targetMinutes, targetTimezoneIana);
+            
+            if (!targetDate || isNaN(targetDate.getTime())) {
+                messageBox.textContent = "Could not initialize the target date. Check browser support for IANA timezones.";
+                messageBox.classList.remove('hidden');
+                return;
+            }
+
+            // 3. Update the target display string
+            const timeStr = `${pad(h)}:${pad(m)}`;
+            
+            // Get the current abbreviation and offset for display
+            const targetAbbreviation = timezoneSelect.options[timezoneSelect.selectedIndex].textContent;
+
+            targetTimeDisplay.textContent = `${timeStr} in ${targetAbbreviation}`;
+
+            // 4. Start the countdown
+            countdownDisplay.classList.remove('hidden');
+            updateCountdown(); // Initial update
+            countdownInterval = setInterval(updateCountdown, 1000); // Start interval
+        }
+
+        // --- Event Listeners and Initialization ---
+        
+        document.addEventListener('DOMContentLoaded', () => {
+            populateTimezones();
+            startButton.addEventListener('click', startTimer);
+            
+            // Optional: Enable pressing Enter in input fields to start the timer
+            document.querySelectorAll('input').forEach(input => {
+                input.addEventListener('keypress', (e) => {
+                    if (e.key === 'Enter') {
+                        startTimer();
+                    }
+                });
+            });
+        });
+    </script>
+</body>
+</html>
